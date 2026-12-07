@@ -204,16 +204,48 @@ def build_panel(raw_dir: str, years=RAW_FILES.keys()) -> pd.DataFrame:
     return _best_website(panel)
 
 
+GENERIC_NAME_WORDS = {
+    "wealth", "advisors", "advisers", "advisory", "management", "capital", "partners", "group",
+    "financial", "investment", "investments", "services", "planning", "asset", "assets", "global",
+    "private", "company", "corporation", "holdings", "the", "and", "trust", "fund", "funds",
+}
+
+
+def root_domain(url: str) -> str:
+    """'www.retirementservices.creativeplanning.com' -> 'www.creativeplanning.com'."""
+    parts = url.removeprefix("www.").split(".")
+    keep = 3 if len(parts) >= 3 and parts[-2] in ("co", "com", "org", "net") and len(parts[-1]) == 2 else 2
+    return "www." + ".".join(parts[-keep:])
+
+
+def _name_tokens(name: object) -> set[str]:
+    if not isinstance(name, str):
+        return set()
+    words = re.findall(r"[a-z]+", name.lower())
+    return {w for w in words if len(w) >= 4 and w not in GENERIC_NAME_WORDS}
+
+
 def _best_website(panel: pd.DataFrame) -> pd.DataFrame:
-    """The SEC bulk file keeps only ONE of a firm's websites, often a social profile
-    (e.g. Beacon Pointe -> pinterest.com) even when the firm lists its real domain.
-    For each firm, prefer its most recent non-social website seen in ANY snapshot;
-    fall back to the social link only if that's all we have (and keep the flag)."""
-    real = (panel[panel["website"].notna() & ~panel["website_is_social"]]
-            .sort_values("snapshot_year")
-            .groupby("sec_number")["website"].last())
+    """Choose one website per firm.
+
+    The SEC bulk file keeps only ONE of the websites a firm lists, and it is often a social
+    profile (Beacon Pointe -> pinterest.com) or an acquired firm's old site (Mariner ->
+    mistercarwash.marinerwealthadvisors.com). Across all six snapshots, for each firm:
+      1. ignore social-media links,
+      2. trim to the main domain (www.example.com, the format used in the brief),
+      3. prefer a domain that contains a distinctive word from the firm's name,
+      4. then prefer the most recent one.
+    If a firm only ever listed social links, keep the social link and flag it."""
     panel["website_raw"] = panel["website"]
-    panel["website"] = panel["sec_number"].map(real).fillna(panel["website"])
+    cand = panel.loc[panel["website"].notna() & ~panel["website_is_social"],
+                     ["sec_number", "snapshot_year", "website", "firm_name"]].copy()
+    cand["domain"] = cand["website"].map(root_domain)
+    latest_name = panel.sort_values("snapshot_year").groupby("sec_number")["firm_name"].last()
+    tokens = cand["sec_number"].map(latest_name).map(_name_tokens)
+    cand["name_match"] = [any(t in d for t in tk) for d, tk in zip(cand["domain"], tokens)]
+    best = (cand.sort_values(["name_match", "snapshot_year"])
+                .groupby("sec_number")["domain"].last())
+    panel["website"] = panel["sec_number"].map(best).fillna(panel["website"])
     panel["website_is_social"] = panel["website"].map(is_social)
     return panel
 
@@ -222,7 +254,7 @@ def _best_website(panel: pd.DataFrame) -> pd.DataFrame:
 # 6. Segments and growth metrics
 # ---------------------------------------------------------------------------
 SEGMENT_BINS = [0, 1e9, 10e9, 50e9, np.inf]
-SEGMENT_LABELS = ["<$1B", "$1B-$10B", "$10B-$50B", ">$50B"]
+SEGMENT_LABELS = ["Under $1B", "$1B–10B", "$10B–50B", "Over $50B"]  # one "$" each: two would render as math
 
 
 def assign_segment(aum: pd.Series) -> pd.Series:

@@ -59,7 +59,7 @@ def segment_counts(u: pd.DataFrame) -> pd.DataFrame:
     return t
 
 
-SHOW = ["sec_number", "firm_name", "city", "state", "aum", "n_advisors"]
+SHOW = ["sec_number", "firm_name", "state", "aum", "n_advisors"]
 
 
 def fastest_growing(u: pd.DataFrame, h: int, n: int = 5, organic_only: bool = True) -> pd.DataFrame:
